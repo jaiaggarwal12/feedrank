@@ -1,0 +1,29 @@
+# Environment / secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Data / DB (regenerated on startup)
+backend/data/
+data/
+
+# ML model artifacts (regenerated on startup)
+*.pkl
+*.pt
+*.faiss
+
+# IDE
+.vscode/
+.idea/
+
+# Docker
+*.log

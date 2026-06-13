@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>FeedRank — Circadian Feed Intelligence</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0f0f13;color:#e8e8ec;min-height:100vh}
+  :root{--accent:#7c6af7;--accent2:#1db97a;--card:#1a1a24;--border:#2a2a3a;--text2:#9898b0}
+  .app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+  /* Sidebar */
+  .sidebar{background:#13131c;border-right:1px solid var(--border);padding:1.5rem 1rem;display:flex;flex-direction:column;gap:.5rem;position:sticky;top:0;height:100vh}
+  .logo{font-size:1.2rem;font-weight:700;color:#fff;padding:.5rem;margin-bottom:1rem;display:flex;align-items:center;gap:.5rem}
+  .logo span{background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .nav-btn{width:100%;text-align:left;padding:.65rem .85rem;border-radius:8px;border:none;background:none;color:var(--text2);cursor:pointer;font-size:.875rem;display:flex;align-items:center;gap:.6rem;transition:all .15s}
+  .nav-btn:hover{background:#1f1f2e;color:#fff}
+  .nav-btn.active{background:rgba(124,106,247,.15);color:var(--accent)}
+  .nav-section{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:#555;padding:.5rem .85rem .25rem}
+  /* Main */
+  .main{padding:2rem;overflow-y:auto}
+  .page-title{font-size:1.5rem;font-weight:600;margin-bottom:.25rem}
+  .page-sub{color:var(--text2);font-size:.875rem;margin-bottom:1.5rem}
+  /* Cards */
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1.25rem}
+  .card-title{font-size:.8rem;text-transform:uppercase;letter-spacing:.07em;color:var(--text2);margin-bottom:.75rem;font-weight:500}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem}
+  .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;margin-bottom:1rem}
+  .grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1rem}
+  /* Stat card */
+  .stat-val{font-size:1.75rem;font-weight:600;color:#fff;margin-bottom:.2rem}
+  .stat-label{font-size:.8rem;color:var(--text2)}
+  .stat-badge{font-size:.7rem;padding:2px 7px;border-radius:20px;background:rgba(29,185,122,.15);color:var(--accent2);margin-top:.3rem;display:inline-block}
+  /* Post cards */
+  .post-card{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;transition:transform .15s,border-color .15s}
+  .post-card:hover{transform:translateY(-2px);border-color:var(--accent)}
+  .post-img{height:120px;display:flex;align-items:center;justify-content:center;font-size:3rem}
+  .post-body{padding:.85rem}
+  .post-cat{font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);font-weight:500;margin-bottom:.3rem}
+  .post-caption{font-size:.85rem;color:#ddd;margin-bottom:.5rem;line-height:1.4}
+  .post-creator{font-size:.75rem;color:var(--text2)}
+  .score-bar-wrap{margin-top:.6rem}
+  .score-label{display:flex;justify-content:space-between;font-size:.72rem;color:var(--text2);margin-bottom:.25rem}
+  .score-bar-bg{height:4px;background:#2a2a3a;border-radius:2px;overflow:hidden}
+  .score-bar-fill{height:100%;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .4s}
+  .rank-badge{font-size:.7rem;font-weight:700;background:rgba(124,106,247,.2);color:var(--accent);padding:2px 8px;border-radius:20px;margin-bottom:.4rem;display:inline-block}
+  /* Explanation chip */
+  .chip{display:inline-flex;align-items:center;gap:4px;font-size:.7rem;padding:2px 7px;border-radius:20px;margin:2px}
+  .chip-pos{background:rgba(29,185,122,.15);color:var(--accent2)}
+  .chip-neg{background:rgba(239,68,68,.1);color:#f87171}
+  .chip-info{background:rgba(255,255,255,.06);color:var(--text2)}
+  /* Insights */
+  .circ-grid{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;margin:.75rem 0}
+  .circ-cell{height:28px;border-radius:3px;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:600;transition:transform .1s}
+  .circ-cell:hover{transform:scaleY(1.3);z-index:1}
+  .hour-labels{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;margin-bottom:.25rem}
+  .hour-lbl{font-size:8px;text-align:center;color:#555}
+  .cat-row{display:flex;align-items:center;gap:.75rem;padding:.5rem 0;border-bottom:1px solid var(--border)}
+  .cat-row:last-child{border-bottom:none}
+  .cat-emoji{font-size:1.2rem;width:28px;text-align:center}
+  .cat-name{font-size:.875rem;font-weight:500;flex:1}
+  .cat-bar-wrap{flex:2}
+  .cat-bar-bg{height:6px;background:#2a2a3a;border-radius:3px;overflow:hidden}
+  .cat-bar-fill{height:100%;border-radius:3px}
+  .cat-pct{font-size:.8rem;color:var(--text2);min-width:36px;text-align:right}
+  /* Simulator */
+  .time-slider{width:100%;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;background:#2a2a3a;outline:none;margin:1rem 0}
+  .time-slider::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--accent);cursor:pointer}
+  .time-display{font-size:2rem;font-weight:700;color:#fff;text-align:center;margin:.5rem 0}
+  .time-sub{text-align:center;color:var(--text2);font-size:.85rem;margin-bottom:1rem}
+  /* Retrain */
+  .btn{padding:.65rem 1.25rem;border-radius:8px;border:none;cursor:pointer;font-size:.875rem;font-weight:500;transition:all .15s}
+  .btn-primary{background:var(--accent);color:#fff}
+  .btn-primary:hover{background:#6a58e0}
+  .btn-primary:disabled{background:#3a3a50;color:#666;cursor:not-allowed}
+  .btn-success{background:var(--accent2);color:#fff}
+  .progress-bar{height:6px;background:#2a2a3a;border-radius:3px;overflow:hidden;margin:.75rem 0}
+  .progress-fill{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width 1s}
+  .tag{display:inline-block;font-size:.72rem;padding:2px 8px;border-radius:20px;background:rgba(255,255,255,.07);color:var(--text2);margin:.15rem}
+  /* user selector */
+  .user-select{background:#1f1f2e;border:1px solid var(--border);border-radius:8px;padding:.5rem .75rem;color:#fff;font-size:.875rem;width:100%;margin-bottom:1rem}
+  /* loader */
+  .loader{display:flex;align-items:center;justify-content:center;height:200px;color:var(--text2);font-size:.875rem}
+  .dot-anim::after{content:'.';animation:dots 1.5s infinite}
+  @keyframes dots{0%{content:'.'}33%{content:'..'}66%{content:'...'}100%{content:'.'}}
+  /* metric card */
+  .metric-row{display:flex;justify-content:space-between;align-items:center;padding:.45rem 0;border-bottom:1px solid var(--border)}
+  .metric-row:last-child{border-bottom:none}
+  .metric-key{font-size:.8rem;color:var(--text2)}
+  .metric-val{font-size:.85rem;font-weight:500;color:#fff}
+  /* fi bar */
+  .fi-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.4rem}
+  .fi-name{font-size:.75rem;color:var(--text2);width:170px;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fi-bar-bg{flex:1;height:5px;background:#2a2a3a;border-radius:3px;overflow:hidden}
+  .fi-bar-fill{height:100%;border-radius:3px}
+  .fi-val{font-size:.72rem;color:#777;min-width:32px;text-align:right}
+  .alert{padding:.75rem 1rem;border-radius:8px;font-size:.85rem;margin-bottom:.75rem}
+  .alert-info{background:rgba(124,106,247,.1);border:1px solid rgba(124,106,247,.25);color:#b0a8f7}
+  .alert-success{background:rgba(29,185,122,.1);border:1px solid rgba(29,185,122,.25);color:#5edba0}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState, useEffect, useCallback, useRef} = React;
+const API = "";
+
+const CAT_META = {
+  romantic:{emoji:"💕",color:"#f472b6",bg:"rgba(244,114,182,.15)"},
+  memes:   {emoji:"😂",color:"#facc15",bg:"rgba(250,204,21,.15)"},
+  fitness: {emoji:"💪",color:"#34d399",bg:"rgba(52,211,153,.15)"},
+  tech:    {emoji:"💻",color:"#60a5fa",bg:"rgba(96,165,250,.15)"},
+  news:    {emoji:"📰",color:"#a78bfa",bg:"rgba(167,139,250,.15)"},
+  travel:  {emoji:"✈️",color:"#fb923c",bg:"rgba(251,146,60,.15)"},
+  study:   {emoji:"📚",color:"#94a3b8",bg:"rgba(148,163,184,.15)"},
+};
+const BUCKET_LABELS = {0:"🌙 Late night",6:"🌅 Morning",12:"☀️ Noon",15:"🌤 Afternoon",18:"🌆 Evening",22:"🌙 Night"};
+function getBucket(h){return h<6?"🌙 Late night":h<12?"🌅 Morning":h<15?"☀️ Noon":h<18?"🌤 Afternoon":h<22?"🌆 Evening":"🌙 Night"}
+
+function useFetch(url, deps=[]) {
+  const [data,setData]=useState(null); const [loading,setLoading]=useState(true); const [error,setError]=useState(null);
+  useEffect(()=>{if(!url)return; setLoading(true); setError(null);
+    fetch(API+url).then(r=>{if(!r.ok)throw new Error(r.status); return r.json()})
+    .then(d=>{setData(d);setLoading(false)}).catch(e=>{setError(e.message);setLoading(false)});
+  }, deps);
+  return {data,loading,error};
+}
+
+// ── Components ───────────────────────────────────────────────────────────────
+
+function StatCard({label,value,sub,badge}){
+  return <div className="card">
+    <div className="stat-label">{label}</div>
+    <div className="stat-val">{value}</div>
+    {sub && <div className="stat-label" style={{marginTop:4}}>{sub}</div>}
+    {badge && <div className="stat-badge">{badge}</div>}
+  </div>
+}
+
+function ScoreBar({label,value,color="#7c6af7"}){
+  return <div className="score-bar-wrap">
+    <div className="score-label"><span>{label}</span><span>{(value*100).toFixed(0)}%</span></div>
+    <div className="score-bar-bg"><div className="score-bar-fill" style={{width:`${value*100}%`,background:color}}/></div>
+  </div>
+}
+
+function ExplainChips({explanation}){
+  if(!explanation?.reasons) return null;
+  return <div style={{marginTop:6}}>
+    {explanation.reasons.map((r,i)=>(
+      <span key={i} className={`chip ${r.sign==="+"?"chip-pos":r.sign==="−"?"chip-neg":"chip-info"}`}>
+        {r.sign==="+"?"✓":r.sign==="−"?"✗":"ℹ"} {r.text}
+      </span>
+    ))}
+  </div>
+}
+
+function PostCard({item, rank, showExplain=true}){
+  const [open,setOpen]=useState(false);
+  const meta = CAT_META[item.category] || {emoji:"📄",color:"#888",bg:"rgba(0,0,0,.1)"};
+  return <div className="post-card">
+    <div className="post-img" style={{background:meta.bg}}>
+      <span style={{fontSize:"3rem"}}>{meta.emoji}</span>
+    </div>
+    <div className="post-body">
+      <div className="rank-badge">#{rank} · {(item.score*100).toFixed(0)}% match</div>
+      <div className="post-cat">{item.category}</div>
+      <div className="post-caption">{item.caption}</div>
+      <div className="post-creator">{item.creator}</div>
+      <ScoreBar label="Engagement" value={item.score_engage}/>
+      <ScoreBar label="Circadian fit" value={item.score_circ} color="#1db97a"/>
+      {showExplain && <>
+        <div onClick={()=>setOpen(!open)} style={{cursor:"pointer",fontSize:".72rem",color:"#7c6af7",marginTop:6}}>
+          {open?"▲ Hide":"▼ Why ranked here?"}
+        </div>
+        {open && <ExplainChips explanation={item.explanation}/>}
+      </>}
+    </div>
+  </div>
+}
+
+// ── Pages ────────────────────────────────────────────────────────────────────
+
+function DashboardPage({userId}){
+  const {data:stats} = useFetch("/api/stats",[]);
+  const {data:feed,loading} = useFetch(userId!=null?`/api/feed/${userId}`:null,[userId]);
+  if(!stats) return <div className="loader">Loading<span className="dot-anim"/></div>;
+  const m = stats.model_metrics||{};
+  return <>
+    <div className="page-title">Overview</div>
+    <div className="page-sub">End-to-end circadian feed ranking system — live model, real database</div>
+    <div className="grid-4">
+      <StatCard label="Total Interactions" value={stats.n_interactions?.toLocaleString()} badge="SQLite"/>
+      <StatCard label="Users" value={stats.n_users} sub="50 profiles"/>
+      <StatCard label="Posts" value={stats.n_posts} sub="200 candidates"/>
+      <StatCard label="Engagement Rate" value={`${(stats.engagement_rate*100).toFixed(1)}%`} badge="live"/>
+    </div>
+    <div className="grid-2">
+      <div className="card">
+        <div className="card-title">Model Performance</div>
+        {m.auc ? <>
+          <div className="metric-row"><span className="metric-key">ROC-AUC (temporal)</span><span className="metric-val" style={{color:"#7c6af7"}}>{m.auc}</span></div>
+          <div className="metric-row"><span className="metric-key">ROC-AUC (baseline)</span><span className="metric-val">{m.auc_base}</span></div>
+          <div className="metric-row"><span className="metric-key">AUC lift</span><span className="metric-val" style={{color:"#1db97a"}}>+{((m.auc-m.auc_base)*100).toFixed(1)}%</span></div>
+          <div className="metric-row"><span className="metric-key">Train samples</span><span className="metric-val">{m.n_train?.toLocaleString()}</span></div>
+          <div className="metric-row"><span className="metric-key">Model status</span><span className="metric-val" style={{color:"#1db97a"}}>{stats.model_status}</span></div>
+          <div className="metric-row"><span className="metric-key">Trained at</span><span className="metric-val" style={{fontSize:".75rem",color:"#888"}}>{m.trained_at?.replace("T"," ").slice(0,16)} UTC</span></div>
+        </> : <div style={{color:"#666",fontSize:".85rem"}}>Training…</div>}
+      </div>
+      <div className="card">
+        <div className="card-title">Feature Importance (Top 10)</div>
+        {m.feature_importance?.slice(0,10).map((f,i)=>{
+          const isCirc = ["ema_affinity","circ_pop","hour_sin","hour_cos","is_peak"].includes(f.feature) || f.feature.includes("_");
+          return <div className="fi-row" key={i}>
+            <div className="fi-name" title={f.feature}>{isCirc?"⏱ ":""}{f.feature}</div>
+            <div className="fi-bar-bg"><div className="fi-bar-fill" style={{width:`${f.importance*100/.6*100}%`,background:isCirc?"#1db97a":"#7c6af7"}}/></div>
+            <div className="fi-val">{(f.importance*100).toFixed(1)}%</div>
+          </div>
+        })}
+        <div style={{marginTop:8,fontSize:".72rem",color:"#555"}}>⏱ = circadian feature</div>
+      </div>
+    </div>
+    {loading && <div className="loader">Ranking feed<span className="dot-anim"/></div>}
+    {feed && <>
+      <div className="card-title" style={{marginBottom:8}}>Live Feed for {feed.user} at {feed.hour}:00</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"1rem"}}>
+        {feed.feed.slice(0,6).map((item,i)=><PostCard key={item.id} item={item} rank={i+1}/>)}
+      </div>
+    </>}
+  </>
+}
+
+function FeedPage({userId}){
+  const [hour,setHour]=useState(new Date().getHours());
+  const {data:users}=useFetch("/api/users",[]);
+  const [selUser,setSelUser]=useState(userId??0);
+  const {data:feed,loading}=useFetch(selUser!=null?`/api/simulate/${selUser}?hour=${hour}`:null,[selUser,hour]);
+  const timeLabel=`${String(hour).padStart(2,"0")}:00`;
+  return <>
+    <div className="page-title">Feed Simulator</div>
+    <div className="page-sub">Drag the time slider and watch rankings change in real time</div>
+    <div className="grid-2">
+      <div className="card">
+        <div className="card-title">User</div>
+        <select className="user-select" value={selUser} onChange={e=>setSelUser(Number(e.target.value))}>
+          {users?.map(u=><option key={u.id} value={u.id}>{u.username} ({u.chronotype})</option>)}
+        </select>
+      </div>
+      <div className="card">
+        <div className="card-title">Time of Day</div>
+        <div className="time-display">{timeLabel}</div>
+        <div className="time-sub">{getBucket(hour)}</div>
+        <input type="range" min={0} max={23} value={hour} onChange={e=>setHour(Number(e.target.value))} className="time-slider"/>
+        <div style={{display:"flex",justifyContent:"space-between",fontSize:".72rem",color:"#555"}}>
+          <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span>
+        </div>
+      </div>
+    </div>
+    {loading && <div className="loader">Re-ranking<span className="dot-anim"/></div>}
+    {feed && <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"1rem"}}>
+      {feed.feed.slice(0,9).map((item,i)=><PostCard key={item.id} item={item} rank={i+1}/>)}
+    </div>}
+  </>
+}
+
+function InsightsPage({userId}){
+  const [selUser,setSelUser]=useState(userId??0);
+  const {data:users}=useFetch("/api/users",[]);
+  const {data,loading}=useFetch(selUser!=null?`/api/insights/${selUser}`:null,[selUser]);
+  if(loading) return <div className="loader">Loading insights<span className="dot-anim"/></div>;
+  const hourly=data?.circadian?.hourly||[];
+  return <>
+    <div className="page-title">Circadian Insights</div>
+    <div className="page-sub">Your personalised 24-hour preference profile, inferred from behaviour</div>
+    <select className="user-select" style={{maxWidth:300}} value={selUser} onChange={e=>setSelUser(Number(e.target.value))}>
+      {users?.map(u=><option key={u.id} value={u.id}>{u.username} ({u.chronotype})</option>)}
+    </select>
+    {data && <>
+      <div className="card" style={{marginBottom:"1rem"}}>
+        <div className="card-title">24-Hour Preference Heatmap (top category per hour)</div>
+        <div className="hour-labels">{Array.from({length:24},(_,h)=><div key={h} className="hour-lbl">{h}</div>)}</div>
+        <div className="circ-grid">
+          {hourly.map(h=>{
+            const meta=CAT_META[h.top_cat]||{color:"#555",emoji:"?"};
+            return <div key={h.hour} className="circ-cell"
+              style={{background:meta.color+"30",border:`1px solid ${meta.color}40`}}
+              title={`${h.hour}:00 — ${h.top_cat} (${(Math.max(...Object.values(h.scores))*100).toFixed(0)}%)`}>
+              <span style={{fontSize:10}}>{meta.emoji}</span>
+            </div>
+          })}
+        </div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:8}}>
+          {Object.entries(CAT_META).map(([cat,m])=>(
+            <span key={cat} style={{fontSize:".72rem",display:"flex",alignItems:"center",gap:4}}>
+              <span style={{width:10,height:10,borderRadius:2,background:m.color,display:"inline-block"}}/>
+              {m.emoji} {cat}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-title">Engagement by Category</div>
+          {data.category_stats?.map((s,i)=>{
+            const meta=CAT_META[s.category]||{emoji:"?",color:"#888"};
+            return <div key={i} className="cat-row">
+              <div className="cat-emoji">{meta.emoji}</div>
+              <div className="cat-name">{s.category}</div>
+              <div className="cat-bar-wrap">
+                <div className="cat-bar-bg">
+                  <div className="cat-bar-fill" style={{width:`${s.engagement_rate*100}%`,background:meta.color}}/>
+                </div>
+              </div>
+              <div className="cat-pct">{(s.engagement_rate*100).toFixed(0)}%</div>
+            </div>
+          })}
+        </div>
+        <div className="card">
+          <div className="card-title">Sleep Profile</div>
+          <div className="metric-row">
+            <span className="metric-key">Chronotype</span>
+            <span className="metric-val">{data.chronotype?.replace("_"," ")}</span>
+          </div>
+          <div className="metric-row">
+            <span className="metric-key">Inferred wake time</span>
+            <span className="metric-val">{data.sleep_profile?.wake_hour}:00</span>
+          </div>
+          <div className="metric-row">
+            <span className="metric-key">Inferred sleep time</span>
+            <span className="metric-val">{data.sleep_profile?.sleep_hour}:00</span>
+          </div>
+          <div style={{marginTop:12}}>
+            <div className="card-title">Peak categories by time</div>
+            {Object.entries(data.sleep_profile?.peak_categories||{}).map(([bucket,cat])=>(
+              <div key={bucket} style={{display:"flex",justifyContent:"space-between",padding:"4px 0",fontSize:".82rem"}}>
+                <span style={{color:"#888"}}>{bucket.replace("_"," ")}</span>
+                <span>{CAT_META[cat]?.emoji} {cat}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>}
+  </>
+}
+
+function RetrainPage({userId}){
+  const [selUser,setSelUser]=useState(userId??0);
+  const [n,setN]=useState(5000);
+  const [hourBias,setHourBias]=useState(-1);
+  const [loading,setLoading]=useState(false);
+  const [result,setResult]=useState(null);
+  const [status,setStatus]=useState(null);
+  const {data:users}=useFetch("/api/users",[]);
+  const [progress,setProgress]=useState(0);
+  const pollRef=useRef(null);
+
+  const generate=async()=>{
+    setLoading(true); setResult(null); setProgress(10);
+    const body={user_id:selUser,n};
+    if(hourBias>=0) body.hour_bias=hourBias;
+    const r=await fetch(API+"/api/generate-interactions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json(); setResult(d); setProgress(40);
+    // Poll model status
+    pollRef.current=setInterval(async()=>{
+      const s=await fetch(API+"/api/model-status").then(r=>r.json());
+      setStatus(s);
+      if(s.status==="ready"){setProgress(100);clearInterval(pollRef.current);setLoading(false);}
+      else setProgress(p=>Math.min(p+8,90));
+    },1500);
+  };
+  useEffect(()=>()=>clearInterval(pollRef.current),[]);
+
+  return <>
+    <div className="page-title">Online Retraining</div>
+    <div className="page-sub">Generate interactions and trigger live model retraining — MLOps in action</div>
+    <div className="grid-2">
+      <div className="card">
+        <div className="card-title">Generate Synthetic Interactions</div>
+        <div style={{marginBottom:".75rem"}}>
+          <label style={{fontSize:".8rem",color:"var(--text2)",display:"block",marginBottom:4}}>User</label>
+          <select className="user-select" value={selUser} onChange={e=>setSelUser(Number(e.target.value))}>
+            {users?.map(u=><option key={u.id} value={u.id}>{u.username}</option>)}
+          </select>
+        </div>
+        <div style={{marginBottom:".75rem"}}>
+          <label style={{fontSize:".8rem",color:"var(--text2)",display:"block",marginBottom:4}}>Interactions to generate: <strong style={{color:"#fff"}}>{n.toLocaleString()}</strong></label>
+          <input type="range" min={500} max={10000} step={500} value={n} onChange={e=>setN(Number(e.target.value))} className="time-slider"/>
+        </div>
+        <div style={{marginBottom:"1rem"}}>
+          <label style={{fontSize:".8rem",color:"var(--text2)",display:"block",marginBottom:4}}>Hour bias (optional): {hourBias<0?"none":hourBias+":00"}</label>
+          <input type="range" min={-1} max={23} value={hourBias} onChange={e=>setHourBias(Number(e.target.value))} className="time-slider"/>
+          <div style={{fontSize:".72rem",color:"#555"}}>Force all interactions to a specific hour to test circadian adaptation</div>
+        </div>
+        <button className="btn btn-primary" onClick={generate} disabled={loading}>
+          {loading?"Generating…":"⚡ Generate + Retrain"}
+        </button>
+      </div>
+      <div className="card">
+        <div className="card-title">Training Pipeline</div>
+        <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:12}}>
+          {[["1. Generate interactions","Data written to SQLite"],
+            ["2. EMA clock update","Per-user circadian affinity updated"],
+            ["3. Feature engineering","Category×time interactions, sine/cos encoding"],
+            ["4. XGBoost retrain","400 trees, early stopping"],
+            ["5. Model checkpoint","Saved to data/ranking_model.pkl"],
+          ].map(([step,desc],i)=>(
+            <div key={i} style={{display:"flex",gap:8,alignItems:"flex-start"}}>
+              <div style={{width:20,height:20,borderRadius:"50%",background:progress>i*20?"#1db97a":"#2a2a3a",
+                display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,flexShrink:0,marginTop:1}}>
+                {progress>i*20?"✓":i+1}
+              </div>
+              <div><div style={{fontSize:".82rem",fontWeight:500}}>{step}</div>
+              <div style={{fontSize:".72rem",color:"#666"}}>{desc}</div></div>
+            </div>
+          ))}
+        </div>
+        <div className="progress-bar"><div className="progress-fill" style={{width:`${progress}%`}}/></div>
+        {result && <div className="alert alert-info">✓ {result.message}</div>}
+        {status?.status==="ready" && status.metrics && <>
+          <div className="alert alert-success">✅ Model ready — AUC={status.metrics.auc}</div>
+          <div className="metric-row"><span className="metric-key">AUC improvement</span>
+            <span className="metric-val" style={{color:"#1db97a"}}>+{((status.metrics.auc-status.metrics.auc_base)*100).toFixed(1)}%</span>
+          </div>
+        </>}
+      </div>
+    </div>
+    <div className="card">
+      <div className="card-title">Architecture — what just happened</div>
+      <div style={{fontSize:".82rem",lineHeight:1.8,color:"#aaa"}}>
+        <strong style={{color:"#fff"}}>User opens app</strong> → Candidate generation (all 200 posts) → <strong style={{color:"var(--accent)"}}>EMA Circadian Clock</strong> scores affinity per (user, hour, category) → <strong style={{color:"var(--accent)"}}>XGBoost Ranker</strong> blends content features + temporal features + category×time interactions → <strong style={{color:"var(--accent2)"}}>Proactive blend</strong> 70% engagement + 30% circadian → <strong style={{color:"#fff"}}>Top 15 ranked posts</strong> → Impressions logged → <strong style={{color:"var(--accent2)"}}>Online retrain</strong> triggered asynchronously
+      </div>
+      <div style={{marginTop:12,display:"flex",flexWrap:"wrap",gap:4}}>
+        {["FastAPI","SQLite/SQLAlchemy","XGBoost","EMA Clock","Category×Time Interactions","Sine/Cosine Encoding","Background Retraining","Impression Logging","Explainability"].map(t=><span key={t} className="tag">{t}</span>)}
+      </div>
+    </div>
+  </>
+}
+
+// ── App Shell ────────────────────────────────────────────────────────────────
+const PAGES=[
+  {id:"dashboard",label:"Dashboard",icon:"📊"},
+  {id:"feed",label:"Feed Simulator",icon:"📱"},
+  {id:"insights",label:"Circadian Insights",icon:"🧠"},
+  {id:"retrain",label:"Online Retraining",icon:"⚡"},
+];
+
+function App(){
+  const [page,setPage]=useState("dashboard");
+  const [userId,setUserId]=useState(0);
+  const {data:users}=useFetch("/api/users",[]);
+
+  return <div className="app">
+    <nav className="sidebar">
+      <div className="logo">Feed<span>Rank</span></div>
+      <div className="nav-section">Navigation</div>
+      {PAGES.map(p=>(
+        <button key={p.id} className={`nav-btn ${page===p.id?"active":""}`} onClick={()=>setPage(p.id)}>
+          <span>{p.icon}</span>{p.label}
+        </button>
+      ))}
+      <div style={{flex:1}}/>
+      <div className="nav-section">Active User</div>
+      <select className="user-select" value={userId} onChange={e=>setUserId(Number(e.target.value))} style={{fontSize:".8rem"}}>
+        {users?.map(u=><option key={u.id} value={u.id}>{u.username}</option>)}
+      </select>
+      <div style={{fontSize:".7rem",color:"#444",padding:".5rem",lineHeight:1.6}}>
+        End-to-end circadian<br/>feed ranking system<br/>FastAPI + SQLite + XGBoost
+      </div>
+    </nav>
+    <main className="main">
+      {page==="dashboard" && <DashboardPage userId={userId}/>}
+      {page==="feed"      && <FeedPage userId={userId}/>}
+      {page==="insights"  && <InsightsPage userId={userId}/>}
+      {page==="retrain"   && <RetrainPage userId={userId}/>}
+    </main>
+  </div>
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
