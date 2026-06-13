@@ -74,11 +74,16 @@ async def startup():
         sprt.record("control",   bool(np.random.random() < 0.22))
         sprt.record("treatment", bool(np.random.random() < 0.28))
 
-FRONTEND = os.path.join(HERE, "..", "frontend", "dist")
-if os.path.exists(FRONTEND):
-    app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND,"assets")), name="assets")
+FRONTEND_DIST = os.path.join(HERE, "..", "frontend", "dist")
+FRONTEND_HTML = os.path.join(HERE, "..", "frontend", "index.html")
+
+if os.path.exists(FRONTEND_DIST):
+    app.mount("/assets", StaticFiles(directory=os.path.join(FRONTEND_DIST, "assets")), name="assets")
     @app.get("/", include_in_schema=False)
-    def root(): return FileResponse(os.path.join(FRONTEND,"index.html"))
+    def root(): return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+elif os.path.exists(FRONTEND_HTML):
+    @app.get("/", include_in_schema=False)
+    def root(): return FileResponse(FRONTEND_HTML)
 
 class InteractionIn(BaseModel):
     user_id:int; post_id:int; hour:int; event_type:str="watch_10s"
