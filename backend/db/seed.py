@@ -129,7 +129,7 @@ def seed():
             liked=bool(np.random.random()<pe*0.6),
             shared=bool(np.random.random()<pe*0.15),
             commented=bool(np.random.random()<pe*0.10),
-            engaged=engaged,
+            engaged=engaged, source="synthetic_seed",
         ))
         if (idx+1) % 5000 == 0:
             db.commit()

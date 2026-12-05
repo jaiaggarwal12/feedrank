@@ -21,6 +21,7 @@ Upgrade 4 — Multi-Objective Ranking
 import numpy as np
 from collections import Counter
 from typing import List, Dict
+from datetime import datetime, timezone
 
 CATEGORIES = ["romantic","memes","fitness","tech","news","travel","study"]
 
@@ -56,17 +57,36 @@ def diversity_score(feed: List[Dict]) -> float:
     return round(float(H / H_max), 3)
 
 
-def freshness_score(feed: List[Dict], all_post_ids: List[int]) -> float:
+def freshness_score(feed: List[Dict], all_post_ids: List[int],
+                    all_post_created_at: Dict[int, object] | None = None) -> float:
     """
     What fraction of top-10 posts has the user NOT seen before?
     Higher = fresher feed (less repetition).
-    Proxy: use post_id rank in overall pool (lower ID = older content).
+    Prefer post creation timestamps. The ID proxy remains for legacy fixtures
+    that do not carry timestamps.
     """
     if not feed: return 0.0
-    top10 = [p["id"] for p in feed[:10]]
-    median_id = np.median(all_post_ids)
-    # Posts with higher IDs are "newer" (seeded later)
-    fresh = sum(1 for pid in top10 if pid > median_id)
+    top10 = feed[:10]
+    if all_post_created_at and all_post_created_at.values():
+        def parse(value):
+            if isinstance(value, datetime):
+                dt = value
+            else:
+                try: dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                except (TypeError, ValueError): return None
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+        pool = [parse(value) for value in all_post_created_at.values()]
+        pool = [value for value in pool if value is not None]
+        ages = []
+        for post in top10:
+            created = parse(post.get("created_at"))
+            if created is not None: ages.append((datetime.now(timezone.utc)-created).total_seconds())
+        if pool and ages:
+            median_age = float(np.median([(datetime.now(timezone.utc)-value).total_seconds() for value in pool]))
+            return round(float(np.mean([age <= median_age for age in ages])), 3)
+    top10_ids = [p["id"] for p in top10]
+    median_id = np.median(all_post_ids) if all_post_ids else 0
+    fresh = sum(1 for pid in top10_ids if pid > median_id)
     return round(fresh / len(top10), 3)
 
 
@@ -98,10 +118,11 @@ def wellbeing_score(feed: List[Dict], hour: int) -> float:
 
 
 def compute_feed_health(feed: List[Dict], hour: int,
-                         all_post_ids: List[int]) -> Dict:
+                         all_post_ids: List[int],
+                         all_post_created_at: Dict[int, object] | None = None) -> Dict:
     """Compute all health metrics for a feed."""
     div   = diversity_score(feed)
-    fresh = freshness_score(feed, all_post_ids)
+    fresh = freshness_score(feed, all_post_ids, all_post_created_at)
     echo  = echo_chamber_risk(feed)
     well  = wellbeing_score(feed, hour)
     overall = round((div*0.35 + fresh*0.25 + (1-echo)*0.20 + well*0.20), 3)

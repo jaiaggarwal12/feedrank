@@ -1,0 +1,7 @@
+# CPU-only dependencies for the offline evaluator and its focused test suite.
+numpy==1.26.4
+pandas==2.2.2
+scikit-learn==1.4.2
+SQLAlchemy==2.0.30
+pytest==9.2.0
+fastapi==0.111.0

@@ -26,8 +26,8 @@ import json, os
 from datetime import datetime
 
 VARIANTS = {
-    "control":   {"name": "Baseline (no time)",    "color": "#6c63ff", "traffic": 0.50},
-    "treatment": {"name": "Circadian (full stack)", "color": "#4ecdc4", "traffic": 0.50},
+    "control":   {"name": "Base multi-task ranker", "color": "#6c63ff", "traffic": 0.50},
+    "treatment": {"name": "Ranker + circadian blend", "color": "#4ecdc4", "traffic": 0.50},
 }
 
 METRICS_PATH = os.path.join(
@@ -75,16 +75,18 @@ class ABTestFramework:
         return "control" if user_id % 2 == 0 else "treatment"
 
     def record_impression(self, user_id: int, feed: List[Dict],
-                           diversity: float, wellbeing: float):
-        v = self.assign(user_id)
+                           diversity: float, wellbeing: float,
+                           variant: Optional[str] = None):
+        v = variant if variant in VARIANTS else self.assign(user_id)
         self.metrics[v]["impressions"] += len(feed)
         self.metrics[v]["sessions"]    += 1
         self.metrics[v]["diversity_sum"] += diversity
         self.metrics[v]["wellbeing_sum"] += wellbeing
         self.save()
 
-    def record_interaction(self, user_id: int, engaged: bool, watch_time: float):
-        v = self.assign(user_id)
+    def record_interaction(self, user_id: int, engaged: bool, watch_time: float,
+                           variant: Optional[str] = None):
+        v = variant if variant in VARIANTS else self.assign(user_id)
         if engaged:
             self.metrics[v]["clicks"]    += 1
             self.metrics[v]["watch_time"] += watch_time
@@ -126,6 +128,12 @@ class ABTestFramework:
             "variants":    results,
             "lifts":       lifts,
             "significance": sig,
+            "data_source": "local_demo_telemetry",
+            "causal_claim_supported": False,
+            "data_notice": (
+                "Local demo counters may include generated interactions from /api/simulate; "
+                "they do not establish product impact or causal lift."
+            ),
             "total_users_in_test": self.metrics["control"]["sessions"] + self.metrics["treatment"]["sessions"],
         }
 
@@ -185,6 +193,4 @@ def get_ab_framework() -> ABTestFramework:
     global _ab
     if _ab is None:
         _ab = ABTestFramework()
-        if _ab.metrics["control"]["sessions"] == 0:
-            _ab.simulate_baseline_data()
     return _ab

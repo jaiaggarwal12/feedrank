@@ -5,7 +5,7 @@ Schema mirrors a real Instagram-style data model:
 """
 import os
 from sqlalchemy import (create_engine, Column, Integer, Float, String,
-                        Boolean, Text, DateTime, ForeignKey)
+                        Boolean, Text, DateTime, ForeignKey, Index, inspect, text)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from datetime import datetime
 
@@ -51,7 +51,15 @@ class Interaction(Base):
     shared       = Column(Boolean, default=False)
     commented    = Column(Boolean, default=False)
     engaged      = Column(Boolean, default=False)
+    hidden       = Column(Boolean, default=False)
+    event_type   = Column(String(32), nullable=True)
+    event_id     = Column(String(36), nullable=True)
+    source       = Column(String(32), nullable=False, default="observed", server_default="observed")
+    impression_id = Column(Integer, ForeignKey("feed_impressions.id"), nullable=True)
     created_at   = Column(DateTime, default=datetime.utcnow)
+
+
+Index("uq_interactions_event_id", Interaction.event_id, unique=True)
 
 
 class SleepProfile(Base):
@@ -76,7 +84,24 @@ class FeedImpression(Base):
     score_circ   = Column(Float)
     explanation  = Column(Text)            # JSON explanation
     hour         = Column(Integer)
+    slate_id     = Column(String(36), ForeignKey("feed_slates.id"), nullable=True)
     served_at    = Column(DateTime, default=datetime.utcnow)
+
+
+class FeedSlate(Base):
+    """One exact serving decision, including candidates and point-in-time inputs."""
+    __tablename__ = "feed_slates"
+    id                    = Column(String(36), primary_key=True)
+    user_id               = Column(Integer, ForeignKey("users.id"), nullable=False)
+    served_at             = Column(DateTime, nullable=False, default=datetime.utcnow)
+    hour                  = Column(Integer, nullable=False)
+    policy_version        = Column(String(160), nullable=False)
+    feature_schema_version= Column(String(64), nullable=False)
+    candidate_ids         = Column(Text, nullable=False)  # exact retrieved candidate order
+    displayed_ids         = Column(Text, nullable=False)  # exact final displayed order
+    feature_snapshot      = Column(Text, nullable=False)  # per-candidate ranker inputs/signals
+    context_snapshot      = Column(Text, nullable=False)  # user/time/variant/retrieval context
+    selection_propensity  = Column(Float, nullable=True)  # NULL unless measured randomization exists
 
 
 def get_db():
@@ -87,5 +112,50 @@ def get_db():
         db.close()
 
 
+def migrate_interaction_source(target_engine=engine):
+    """Add provenance to old SQLite databases without guessing their history."""
+    if "interactions" not in inspect(target_engine).get_table_names():
+        return
+    columns = {column["name"] for column in inspect(target_engine).get_columns("interactions")}
+    if "source" not in columns:
+        with target_engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE interactions ADD COLUMN source VARCHAR(32) "
+                "NOT NULL DEFAULT 'legacy_unknown'"
+            ))
+
+
+def migrate_exposure_logging(target_engine=engine):
+    """Add nullable links to legacy tables; never invent old slate history."""
+    tables = set(inspect(target_engine).get_table_names())
+    additions = {
+        "interactions": {
+            "impression_id": "INTEGER",
+            "event_type": "VARCHAR(32)",
+            "event_id": "VARCHAR(36)",
+            "hidden": "BOOLEAN",
+        },
+        "feed_impressions": {"slate_id": "VARCHAR(36)"},
+    }
+    for table, columns_to_add in additions.items():
+        if table not in tables:
+            continue
+        columns = {item["name"] for item in inspect(target_engine).get_columns(table)}
+        for column, sql_type in columns_to_add.items():
+            if column not in columns:
+                with target_engine.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type} NULL"))
+    if "interactions" in tables:
+        indexes = {item["name"] for item in inspect(target_engine).get_indexes("interactions")}
+        if "uq_interactions_event_id" not in indexes:
+            with target_engine.begin() as connection:
+                connection.execute(text(
+                    "CREATE UNIQUE INDEX uq_interactions_event_id "
+                    "ON interactions (event_id)"
+                ))
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
+    migrate_interaction_source(engine)
+    migrate_exposure_logging(engine)

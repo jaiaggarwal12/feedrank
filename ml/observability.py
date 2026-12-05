@@ -129,6 +129,13 @@ class SequentialABTest:
             "power_analysis":  self.power_analysis(),
         }
 
+    def reset(self):
+        self.control = {"n": 0, "clicks": 0}
+        self.treatment = {"n": 0, "clicks": 0}
+        self.llr = 0.0
+        self.history = []
+        self.decision = None
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Upgrade 9: Latency Tracker + Observability
@@ -227,11 +234,12 @@ class ObservabilityHub:
         self._diversity_hist: deque = deque(maxlen=1000)
 
     def record_request(self, retrieval_ms: float, ranking_ms: float,
-                       rerank_ms: float, score_sample: float):
+                       rerank_ms: float, score_sample: float,
+                       total_ms: float | None = None):
         self.latency.record("retrieval",  retrieval_ms)
         self.latency.record("ranking",    ranking_ms)
         self.latency.record("reranking",  rerank_ms)
-        self.latency.record("total",      retrieval_ms + ranking_ms + rerank_ms)
+        self.latency.record("total",      total_ms if total_ms is not None else retrieval_ms + ranking_ms + rerank_ms)
         self.rps.record()
         self._scores_hist.append(score_sample)
 

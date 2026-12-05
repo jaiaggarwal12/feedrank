@@ -8,7 +8,7 @@ Orchestrates the full ranking pipeline:
         → Feed Health Metrics
           → A/B Test Logging
 """
-import os, sys, json, pickle, threading
+import os, sys, json, pickle, threading, copy
 import numpy as np
 import pandas as pd
 from datetime import datetime
@@ -35,6 +35,7 @@ CIRC = CIRC / CIRC.sum(axis=1, keepdims=True)
 MODEL_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data", "ranking_model.pkl")
+MODEL_DIR = os.path.join(os.path.dirname(MODEL_PATH), "models")
 
 
 class EMACircadianClock:
@@ -67,6 +68,7 @@ class RankingService:
         self.lock    = threading.Lock()
         self.status  = "untrained"
         self.metrics = {}
+        self.model_version = "legacy"
         self._try_load()
 
     def _try_load(self):
@@ -75,19 +77,50 @@ class RankingService:
             self.model   = saved["model"]
             self.clock   = saved["clock"]
             self.metrics = saved.get("metrics",{})
+            self.metrics.setdefault("data_source", "legacy_unknown")
+            self.model_version = saved.get("model_version", self.metrics.get("model_id", "legacy"))
             self.status  = "ready"
             print("✅ Loaded ranking model.")
 
     def _save(self):
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
+        self.model_version = "feedrank-xgb-" + datetime.utcnow().strftime("%Y%m%d%H%M%S")
+        self.metrics["model_id"] = self.model_version
+        payload = {"model":self.model,"clock":self.clock,"metrics":self.metrics,
+                   "model_version":self.model_version}
         with open(MODEL_PATH,"wb") as f:
-            pickle.dump({"model":self.model,"clock":self.clock,"metrics":self.metrics}, f)
+            pickle.dump(payload, f)
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        versioned_path = os.path.join(MODEL_DIR, self.model_version + ".pkl")
+        with open(versioned_path,"wb") as f:
+            pickle.dump(payload, f)
+        try:
+            from model_registry import get_model_registry
+            get_model_registry().register(
+                self.model_version,
+                {"model_type":"xgboost_binary_ranker", "metrics":self.metrics},
+                versioned_path,
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"⚠ Model registry update failed: {exc}")
 
-    def _feats(self, rows):
+    def load_artifact(self, artifact_path):
+        """Activate a previously registered artifact in this process."""
+        with open(artifact_path, "rb") as f:
+            saved = pickle.load(f)
+        with self.lock:
+            self.model = saved["model"]
+            self.clock = saved["clock"]
+            self.metrics = saved.get("metrics", {})
+            self.model_version = saved.get("model_version", "unknown")
+            self.status = "ready"
+
+    def _feats(self, rows, clock=None):
+        clock = clock or self.clock
         records = []
         for r in rows:
             uid=r["user_id"]; hour=r["hour"]%24; cat=r["category"]; ct=r.get("chronotype","normal")
-            ema=self.clock.affinity(uid,hour,cat)
+            ema=clock.affinity(uid,hour,cat)
             cpop=float(CIRC[hour,CAT2IDX[cat]])
             bucket=("late" if hour in [22,23,0,1,2] else "morn" if hour in [5,6,7,8]
                     else "noon" if hour in [12,13,14] else "aftn" if hour in [15,16,17]
@@ -107,45 +140,89 @@ class RankingService:
             records.append(feat)
         return pd.DataFrame(records)
 
-    def train(self, db_session):
+    def train(self, db_session, data_source="synthetic"):
         try:
             import xgboost as xgb
-            from sklearn.metrics import roc_auc_score
-            from sklearn.model_selection import train_test_split
         except ImportError:
             self.status="error"; return
         self.status="training"
         print("Training ranking model …")
         from db.database import Interaction, Post, User
+        from evaluation import (binary_metrics, chronological_train_validation_test_split,
+                                grouped_ranking_metrics, interaction_sources, replay_event_features,
+                                source_counts)
+        sources = interaction_sources(data_source)
         rows=(db_session.query(Interaction,Post,User)
               .join(Post,Interaction.post_id==Post.id)
-              .join(User,Interaction.user_id==User.id).all())
+              .join(User,Interaction.user_id==User.id)
+              .filter(Interaction.source.in_(sources))
+              .order_by(Interaction.created_at.asc(), Interaction.id.asc()).all())
         if len(rows)<100: self.status="error: not enough data"; return
-        for inter,post,user in rows:
-            self.clock.update(user.id,inter.hour,post.category,inter.engaged)
-        feat_rows=[{"user_id":user.id,"category":post.category,"quality":post.quality,
+        train_rows, validation_rows, test_rows, split_info = chronological_train_validation_test_split(
+            rows, timestamp_getter=lambda row: row[0].created_at)
+        if not train_rows or not validation_rows or not test_rows:
+            self.status="error: need at least three distinct event times"; return
+
+        def feature_rows(source):
+            return [{"user_id":user.id,"category":post.category,"quality":post.quality,
                     "virality":post.virality,"hour":inter.hour,"dow":inter.dow,
-                    "chronotype":user.chronotype} for inter,post,user in rows]
-        labels=[int(inter.engaged) for inter,_,_ in rows]
-        X=self._feats(feat_rows); y=np.array(labels)
-        X_tr,X_te,y_tr,y_te=train_test_split(X,y,test_size=0.2,random_state=42,stratify=y)
-        model=xgb.XGBClassifier(n_estimators=400,max_depth=7,learning_rate=0.04,
-            subsample=0.8,colsample_bytree=0.8,use_label_encoder=False,
-            eval_metric="logloss",early_stopping_rounds=20,verbosity=0,random_state=42,n_jobs=-1)
-        model.fit(X_tr,y_tr,eval_set=[(X_te,y_te)],verbose=False)
+                    "chronotype":user.chronotype} for inter,post,user in source]
+
+        def build_features(batch, clock):
+            return self._feats(feature_rows(batch), clock=clock).to_dict("records")
+
+        def update_clock(row, clock):
+            inter, post, user = row
+            clock.update(user.id, inter.hour, post.category, inter.engaged)
+
+        self.clock = EMACircadianClock()
+        train_rows, train_features = replay_event_features(
+            train_rows, self.clock, build_features, update_clock,
+            timestamp_getter=lambda row: row[0].created_at)
+        validation_rows, validation_features = replay_event_features(
+            validation_rows, self.clock, build_features, update_clock,
+            timestamp_getter=lambda row: row[0].created_at)
+        test_clock = copy.deepcopy(self.clock)
+        test_rows, test_features = replay_event_features(
+            test_rows, test_clock, build_features, update_clock,
+            timestamp_getter=lambda row: row[0].created_at)
+
+        y_tr=np.array([int(inter.engaged) for inter,_,_ in train_rows])
+        y_val=np.array([int(inter.engaged) for inter,_,_ in validation_rows])
+        y_te=np.array([int(inter.engaged) for inter,_,_ in test_rows])
+        if len(np.unique(y_tr)) < 2:
+            self.status="error: training interval has one class"; return
+        X_tr=pd.DataFrame(train_features); X_val=pd.DataFrame(validation_features)
+        X_tr_val=pd.concat([X_tr, X_val], ignore_index=True)
+        y_tr_val=np.concatenate([y_tr, y_val])
+        params=dict(max_depth=7,learning_rate=0.04,subsample=0.8,colsample_bytree=0.8,
+                    use_label_encoder=False,eval_metric="logloss",verbosity=0,
+                    random_state=42,n_jobs=-1)
+        tuner=xgb.XGBClassifier(n_estimators=400,early_stopping_rounds=20,**params)
+        tuner.fit(X_tr,y_tr,eval_set=[(pd.DataFrame(validation_features),y_val)],verbose=False)
+        best_rounds=int(getattr(tuner,"best_iteration",399))+1
+        model=xgb.XGBClassifier(n_estimators=best_rounds,**params)
+        model.fit(X_tr_val,y_tr_val,verbose=False)
+        X_te=pd.DataFrame(test_features)
         p_te=model.predict_proba(X_te)[:,1]
-        auc=roc_auc_score(y_te,p_te)
+        metrics = binary_metrics(y_te, p_te)
+        rank_metrics = grouped_ranking_metrics(
+            y_te, p_te, [user.id for _, _, user in test_rows], k=10)
         with self.lock:
             self.model=model
-            self.metrics={"auc":round(float(auc),4),"auc_base":0.5,
-                "n_train":len(X_tr),"n_test":len(X_te),
+            self.metrics={"auc":round(metrics["auc"],4),"pr_auc":round(metrics["pr_auc"],4),
+                "brier":round(metrics["brier"],4),"auc_base":0.5,
+                "n_train":len(X_tr_val),"n_validation":len(X_val),"n_test":len(X_te),
+                "data_source":data_source,"source_counts":source_counts(rows),
+                "selected_rounds":best_rounds,
+                "split":split_info, **{k:round(v,4) for k,v in rank_metrics.items()},
                 "trained_at":datetime.utcnow().isoformat(),
                 "feature_importance":[{"feature":f,"importance":round(float(i),4)}
-                    for f,i in sorted(zip(X.columns,model.feature_importances_),key=lambda x:-x[1])[:12]]}
+                    for f,i in sorted(zip(X_tr.columns,model.feature_importances_),key=lambda x:-x[1])[:12]]}
             self.status="ready"; self._save()
-        print(f"✅ AUC={auc:.4f}")
+        print(f"✅ temporal AUC={metrics['auc']:.4f} PR-AUC={metrics['pr_auc']:.4f}")
 
-    def rank_feed(self, user_id, hour, chronotype, posts, top_k=20, variant="treatment"):
+    def rank_feed(self, user_id, hour, chronotype, posts, top_k=20, variant="treatment", dow=None):
         if not posts: return []
         if self.model is None:
             scored=[{**p,"score":self.clock.affinity(user_id,hour,p["category"]),
@@ -155,7 +232,8 @@ class RankingService:
                     for p in posts]
             return sorted(scored,key=lambda x:-x["score"])[:top_k]
         feat_rows=[{"user_id":user_id,"category":p["category"],"quality":p["quality"],
-                    "virality":p["virality"],"hour":hour,"dow":datetime.utcnow().weekday(),
+                    "virality":p["virality"],"hour":hour,
+                    "dow":datetime.utcnow().weekday() if dow is None else dow,
                     "chronotype":chronotype} for p in posts]
         X=self._feats(feat_rows)
         scores=self.model.predict_proba(X)[:,1]

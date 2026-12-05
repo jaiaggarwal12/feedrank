@@ -158,9 +158,37 @@ function ExplainChips({explanation}){
   </div>
 }
 
-function PostCard({item, rank, showExplain=true}){
+function newEventId(){
+  if(window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{
+    const r=Math.random()*16|0, v=c==="x"?r:(r&0x3|0x8); return v.toString(16);
+  });
+}
+
+function PostCard({item, rank, userId, hour, showExplain=true}){
   const [open,setOpen]=useState(false);
+  const [liked,setLiked]=useState(false);
+  const [sendingLike,setSendingLike]=useState(false);
+  const [likeError,setLikeError]=useState("");
+  const eventIdRef=useRef(null);
+  if(!eventIdRef.current) eventIdRef.current=newEventId();
   const meta = CAT_META[item.category] || {emoji:"📄",color:"#888",bg:"rgba(0,0,0,.1)"};
+  const sendLike=async()=>{
+    if(!item.impression_id || userId==null || sendingLike || liked) return;
+    setSendingLike(true); setLikeError("");
+    try{
+      const response=await fetch(API+"/api/interactions",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({user_id:userId,post_id:item.id,hour,event_type:"like",
+          liked:true,engaged:true,watch_time:0,impression_id:item.impression_id,
+          event_id:eventIdRef.current})
+      });
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok) throw new Error(result.detail||"Could not record this like.");
+      setLiked(true);
+    }catch(error){setLikeError(error.message||"Could not record this like.");}
+    finally{setSendingLike(false);}
+  };
   return <div className="post-card">
     <div className="post-img" style={{background:meta.bg}}>
       <span style={{fontSize:"3rem"}}>{meta.emoji}</span>
@@ -168,10 +196,21 @@ function PostCard({item, rank, showExplain=true}){
     <div className="post-body">
       <div className="rank-badge">#{rank} · {(item.score*100).toFixed(0)}% match</div>
       <div className="post-cat">{item.category}</div>
+      <div style={{fontSize:".68rem",color:"#777",marginTop:3}}>source: {item.candidate_source||"unknown"}</div>
       <div className="post-caption">{item.caption}</div>
       <div className="post-creator">{item.creator}</div>
       <ScoreBar label="Engagement" value={item.score_engage}/>
       <ScoreBar label="Circadian fit" value={item.score_circ} color="#1db97a"/>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginTop:10}}>
+        <button className="btn" onClick={sendLike}
+          disabled={!item.impression_id || userId==null || sendingLike || liked}
+          title={!item.impression_id?"Refresh the feed to get a current impression ID":"Like this served post"}
+          style={{padding:".35rem .7rem",background:liked?"rgba(29,185,122,.18)":"rgba(255,255,255,.08)",
+            color:liked?"#5edba0":"#ddd",border:"1px solid var(--border)"}}>
+          {sendingLike?"Saving…":liked?"♥ Liked":"♡ Like"}
+        </button>
+        {likeError && <span role="status" style={{fontSize:".72rem",color:"#f87171"}}>{likeError}</span>}
+      </div>
       {showExplain && <>
         <div onClick={()=>setOpen(!open)} style={{cursor:"pointer",fontSize:".72rem",color:"#7c6af7",marginTop:6}}>
           {open?"▲ Hide":"▼ Why ranked here?"}
@@ -206,7 +245,7 @@ function DashboardPage({userId}){
         {m.auc ? <>
           <div className="metric-row"><span className="metric-key">ROC-AUC (temporal)</span><span className="metric-val" style={{color:"#7c6af7"}}>{m.auc}</span></div>
           <div className="metric-row"><span className="metric-key">ROC-AUC (baseline)</span><span className="metric-val">{m.auc_base}</span></div>
-          <div className="metric-row"><span className="metric-key">AUC lift</span><span className="metric-val" style={{color:"#1db97a"}}>+{((m.auc-m.auc_base)*100).toFixed(1)}%</span></div>
+          <div className="metric-row"><span className="metric-key">ROC-AUC difference vs baseline</span><span className="metric-val" style={{color:"#1db97a"}}>{(m.auc-m.auc_base).toFixed(3)}</span></div>
           <div className="metric-row"><span className="metric-key">Train samples</span><span className="metric-val">{m.n_train?.toLocaleString()}</span></div>
           <div className="metric-row"><span className="metric-key">Model status</span><span className="metric-val" style={{color:"#1db97a"}}>{modelStatus?.status}</span></div>
           <div className="metric-row"><span className="metric-key">Trained at</span><span className="metric-val" style={{fontSize:".75rem",color:"#888"}}>{m.trained_at?.replace("T"," ").slice(0,16)} UTC</span></div>
@@ -236,7 +275,7 @@ function DashboardPage({userId}){
     {feed && <>
       <div className="card-title" style={{marginBottom:8}}>Live Feed for {feed.user?.username} at {feed.hour}:00</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"1rem"}}>
-        {feed.feed?.slice(0,6).map((item,i)=><PostCard key={item.id} item={item} rank={i+1}/>)}
+        {feed.feed?.slice(0,6).map((item,i)=><PostCard key={`${item.id}:${item.impression_id}`} item={item} rank={i+1} userId={feed.user?.id} hour={feed.hour}/>)}
       </div>
     </>}
   </>
@@ -270,7 +309,7 @@ function FeedPage({userId}){
     </div>
     {loading && <div className="loader">Re-ranking<span className="dot-anim"/></div>}
     {feed && <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"1rem"}}>
-      {feed.feed.slice(0,9).map((item,i)=><PostCard key={item.id} item={item} rank={i+1}/>)}
+      {feed.feed.slice(0,9).map((item,i)=><PostCard key={`${item.id}:${item.impression_id}`} item={item} rank={i+1} userId={feed.user?.id} hour={feed.hour}/>)}
     </div>}
   </>
 }
@@ -386,13 +425,13 @@ function RetrainPage({userId}){
 
   const generate=async()=>{
     setLoading(true); setResult(null); setProgress(10);
-    const body={user_id:selUser,n};
+    const body={n_interactions:n};
     if(hourBias>=0) body.hour_bias=hourBias;
-    const r=await fetch(API+"/api/generate-interactions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const r=await fetch(API+"/api/simulate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const d=await r.json(); setResult(d); setProgress(40);
     // Poll model status
     pollRef.current=setInterval(async()=>{
-      const s=await fetch(API+"/api/model-status").then(r=>r.json());
+      const s=await fetch(API+"/api/model/status").then(r=>r.json());
       setStatus(s);
       if(s.status==="ready"){setProgress(100);clearInterval(pollRef.current);setLoading(false);}
       else setProgress(p=>Math.min(p+8,90));

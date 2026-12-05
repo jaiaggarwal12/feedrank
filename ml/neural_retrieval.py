@@ -189,8 +189,19 @@ class NeuralTwoTower:
         n_items = int(posts_df.id.max()) + 1
         print(f"  Two-tower: {n_users:,} users, {n_items:,} items")
 
-        # Positive pairs only
-        pos = interactions_df[interactions_df.engaged == True].copy()
+        # Positive pairs only. Keep a future holdout when timestamps are available.
+        positive_all = interactions_df[interactions_df.engaged == True].copy()
+        eval_pos = positive_all
+        split_info = {"strategy":"positive_interaction_holdout", "n_train":0, "n_test":0}
+        if "created_at" in positive_all.columns:
+            ordered = positive_all.sort_values(["created_at"]).reset_index(drop=True)
+            split_at = min(max(int(len(ordered) * 0.8), 1), max(len(ordered)-1, 1))
+            pos = ordered.iloc[:split_at].copy()
+            eval_pos = ordered.iloc[split_at:].copy()
+            split_info.update({"n_train":len(pos),"n_test":len(eval_pos),"strategy":"chronological_positive_holdout"})
+        else:
+            pos = positive_all
+            split_info.update({"n_train":len(pos),"n_test":0})
         if len(pos) > subsample:
             pos = pos.sample(subsample, random_state=42)
         print(f"  Training on {len(pos):,} positive pairs")
@@ -247,16 +258,21 @@ class NeuralTwoTower:
         elapsed = time.time() - t0
 
         # Eval: Recall@10, Recall@50 on held-out positive pairs
-        recall_10, recall_50 = self._eval_recall(interactions_df, post_map, n_users, n_items)
+        recall_10, recall_50 = self._eval_recall(eval_pos, post_map, n_users, n_items)
 
         self.metrics = {
             "n_users": n_users, "n_items": n_items,
             "n_positives": len(pos),
+            "data_sources": sorted(interactions_df["source"].fillna("legacy_unknown").unique().tolist())
+                            if "source" in interactions_df.columns else ["legacy_unknown"],
+            "source_counts": interactions_df["source"].fillna("legacy_unknown").value_counts().to_dict()
+                            if "source" in interactions_df.columns else {"legacy_unknown":len(interactions_df)},
             "final_loss": round(losses[-1], 4),
             "recall_at_10": recall_10,
             "recall_at_50": recall_50,
             "trained_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "elapsed_s": round(elapsed, 1),
+            "split": split_info,
         }
         print(f"  ✅ Two-tower trained. Recall@10={recall_10:.3f}  Recall@50={recall_50:.3f}")
         return losses
@@ -264,6 +280,8 @@ class NeuralTwoTower:
     def _eval_recall(self, interactions_df, post_map, n_users, n_items, n_eval=500):
         """Recall@K: for N users, retrieve K candidates, check if their engaged post is in K."""
         pos = interactions_df[interactions_df.engaged==True].drop_duplicates("user_id")
+        if len(pos) == 0:
+            return 0.0, 0.0
         pos = pos.sample(min(n_eval, len(pos)), random_state=42)
         hits10 = hits50 = 0
         for _, row in pos.iterrows():
@@ -295,7 +313,9 @@ class NeuralTwoTower:
     @classmethod
     def load(cls):
         if os.path.exists(SAVE_PATH):
-            with open(SAVE_PATH,"rb") as f: return pickle.load(f)
+            with open(SAVE_PATH,"rb") as f: model = pickle.load(f)
+            model.metrics.setdefault("data_sources", ["legacy_unknown"])
+            return model
         return cls()
 
     def get_user_embedding(self, uid, hour=12, dims=8):

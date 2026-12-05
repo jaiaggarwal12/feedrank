@@ -24,7 +24,7 @@ try:
     FAISS_OK = True
 except ImportError:
     FAISS_OK = False
-    print("⚠  faiss not available — using numpy dot product fallback")
+    print("[INFO] FAISS unavailable; using NumPy dot-product fallback")
 
 try:
     import implicit

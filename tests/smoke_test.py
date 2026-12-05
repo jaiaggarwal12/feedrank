@@ -1,6 +1,8 @@
 """tests/smoke_test.py — FeedRank v3 full smoke test"""
 import sys, os, warnings
 warnings.filterwarnings("ignore")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "backend"))
 sys.path.insert(0, os.path.join(HERE, "..", "ml"))
@@ -11,8 +13,8 @@ import pandas as pd
 
 CATS = ["romantic","memes","fitness","tech","news","travel","study"]
 
-def ok(name): print(f"  ✅ {name}")
-def fail(name, e): print(f"  ❌ {name}: {e}"); raise SystemExit(1)
+def ok(name): print(f"  [PASS] {name}")
+def fail(name, e): print(f"  [FAIL] {name}: {e}"); raise SystemExit(1)
 
 # ── 1. EMA clock ─────────────────────────────────────────────────────────────
 def test_ema():
@@ -62,7 +64,7 @@ def test_multitask():
     conn.executescript("""
         CREATE TABLE interactions (id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INT, post_id INT, hour INT, dow INT, watch_time REAL,
-          liked INT, shared INT, commented INT, engaged INT, created_at TEXT);
+          liked INT, shared INT, commented INT, engaged INT, source TEXT, created_at TEXT);
         CREATE TABLE posts (id INTEGER PRIMARY KEY, category TEXT,
           quality REAL, virality REAL, image_emoji TEXT, caption TEXT, creator TEXT, created_at TEXT);
         CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT,
@@ -77,15 +79,18 @@ def test_multitask():
         uid=np.random.randint(0,20); pid=np.random.randint(0,20); h=np.random.randint(0,24)
         pe=float(CIRC[h, pid%7]*0.6)
         eng=int(np.random.random()<pe)
-        conn.execute("INSERT INTO interactions (user_id,post_id,hour,dow,watch_time,liked,shared,commented,engaged,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO interactions (user_id,post_id,hour,dow,watch_time,liked,shared,commented,engaged,source,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (uid,pid,h,0,float(np.random.exponential(10)),int(np.random.random()<0.3),
-             int(np.random.random()<0.1),int(np.random.random()<0.05),eng,datetime.utcnow().isoformat()))
+             int(np.random.random()<0.1),int(np.random.random()<0.05),eng,"synthetic_seed",datetime.utcnow().isoformat()))
     conn.commit()
 
     # Use SQLAlchemy session from temp DB
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
+    from db.database import migrate_exposure_logging
     engine = create_engine(f"sqlite:///{tf.name}")
+    # Keep this legacy-style raw SQLite fixture aligned with production's additive migration.
+    migrate_exposure_logging(engine)
     Session = sessionmaker(bind=engine)
     db = Session()
 
@@ -107,9 +112,10 @@ def test_multitask():
     log_p = {i: 0.5 for i in range(20)}
     new_p = {i: 0.6 for i in range(20)}
     res = cf.estimate(imps, new_p, log_p)
-    assert "ips_estimate" in res
+    assert res["valid_ips"] is False
+    assert "score_ratio_weighted_engagement" in res
     db.close()
-    ok("Multi-task ranker + counterfactual IPS")
+    ok("Multi-task ranker + non-IPS score-ratio diagnostic")
 
 # ── 4. Sequential A/B + Power analysis ───────────────────────────────────────
 def test_sequential_ab():
@@ -216,4 +222,4 @@ if __name__ == "__main__":
         try: t()
         except SystemExit: raise
         except Exception as e: fail(t.__name__, e)
-    print(f"\n✅ All {len(tests)} tests passed.\n")
+    print(f"\n[PASS] All {len(tests)} tests passed.\n")

@@ -1,0 +1,24 @@
+{
+  "dataset_id": "feedrank_manual_fixture_v1",
+  "cohort_source": "manual_synthetic_fixture",
+  "data_notice": "Nine hand-authored six-candidate impression slates for evaluator mechanics checks only; not user data and not evidence of recommendation quality.",
+  "items": [
+    {"item_id": "p1", "category": "tech", "created_at": "2025-12-20T00:00:00Z"},
+    {"item_id": "p2", "category": "news", "created_at": "2025-12-21T00:00:00Z"},
+    {"item_id": "p3", "category": "fitness", "created_at": "2025-12-22T00:00:00Z"},
+    {"item_id": "p4", "category": "memes", "created_at": "2025-12-23T00:00:00Z"},
+    {"item_id": "p5", "category": "travel", "created_at": "2025-12-24T00:00:00Z"},
+    {"item_id": "p6", "category": "study", "created_at": "2025-12-25T00:00:00Z"}
+  ],
+  "impressions": [
+    {"impression_id": "i1", "user_id": "u1", "timestamp": "2026-01-01T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": true}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i2", "user_id": "u2", "timestamp": "2026-01-02T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": false}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": true}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i3", "user_id": "u1", "timestamp": "2026-01-03T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": true}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i4", "user_id": "u3", "timestamp": "2026-01-04T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": false}, {"item_id": "p2", "clicked": true}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i5", "user_id": "u1", "timestamp": "2026-01-05T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": true}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i6", "user_id": "u2", "timestamp": "2026-01-06T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": false}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": true}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i7a", "user_id": "u1", "timestamp": "2026-01-07T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": true}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i7b", "user_id": "u2", "timestamp": "2026-01-07T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": false}, {"item_id": "p2", "clicked": true}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]},
+    {"impression_id": "i8", "user_id": "u1", "timestamp": "2026-01-08T10:00:00Z", "candidates": [{"item_id": "p1", "clicked": true}, {"item_id": "p2", "clicked": false}, {"item_id": "p3", "clicked": false}, {"item_id": "p4", "clicked": false}, {"item_id": "p5", "clicked": false}, {"item_id": "p6", "clicked": false}]}
+  ]
+}
