@@ -20,6 +20,9 @@ import numpy as np
 
 OUTCOME_HORIZON = timedelta(days=7)
 EXPECTED_FEATURE_SCHEMA = "feedrank-serving-features-v1"
+LOCAL_EXPORT_FORMAT = "feedrank-logged-slate-export-v1"
+PREFERENCE_SOURCE = "explicit_user_preference"
+LABEL_SOURCES = ("observed_engagement", "explicit_preference")
 
 
 def _dt(value: Any) -> datetime:
@@ -101,7 +104,7 @@ def _metric_rows(rows, policy, k, seed):
     total_recs = 0
     for row in rows:
         ranked = _rank(row, row[policy], seed)[:k]
-        labels = {candidate["post_id"]: candidate["engaged"] for candidate in row["candidates"]}
+        labels = {candidate["post_id"]: candidate["positive"] for candidate in row["candidates"]}
         relevant = sum(labels.values())
         hits = sum(labels[candidate["post_id"]] for candidate in ranked)
         total_hits += hits
@@ -162,14 +165,17 @@ def evaluate_records(
     interactions: list[dict[str, Any]], posts: list[dict[str, Any]], *,
     as_of: str | datetime, test_fraction: float = 0.25,
     ks: tuple[int, ...] = (5, 10), seed: int = 42, bootstrap_reps: int = 200,
+    preference_judgments: list[dict[str, Any]] | None = None,
+    label_source: str = "observed_engagement",
 ) -> dict[str, Any]:
-    """Evaluate stored binary-ranker scores on mature, actually displayed items.
+    """Evaluate recorded ranker scores using one explicit, separate label source.
 
-    Every displayed candidate needs an explicit observed ``engaged`` event
-    within seven days; candidates with missing feedback stay unknown, so their
-    whole slate is excluded. The estimand is descriptive ordering on complete
-    logged displayed items.
+    Missing candidate outcomes stay unknown and exclude the slate. Preference
+    judgments are subjective human input; they are not click/engagement labels
+    or model ground truth.
     """
+    if label_source not in LABEL_SOURCES:
+        raise ValueError(f"label_source must be one of {LABEL_SOURCES}")
     if any(k < 1 for k in ks) or not ks:
         raise ValueError("ks must contain positive integers")
     cutoff = _dt(as_of)
@@ -183,6 +189,10 @@ def evaluate_records(
     for raw in interactions:
         if raw.get("impression_id") is not None:
             outcome_by_impression[int(raw["impression_id"])].append(raw)
+    preference_by_impression: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for raw in preference_judgments or []:
+        if raw.get("impression_id") is not None:
+            preference_by_impression[int(raw["impression_id"])].append(raw)
 
     eligible = []
     excluded = Counter()
@@ -230,24 +240,43 @@ def evaluate_records(
                 valid = False
                 break
             scores[item_id] = float(score)
-            linked = outcome_by_impression.get(int(impression["id"]), [])
-            if any(event.get("source") != "observed" for event in linked):
-                invalid_provenance = True
-                break
-            if any(int(event.get("user_id", slate["user_id"])) != int(slate["user_id"])
-                   or int(event.get("post_id", impression["post_id"])) != int(impression["post_id"])
-                   for event in linked):
-                invalid_provenance = True
-                break
-            feedback = [event for event in linked
-                        if served_at <= _dt(event["created_at"]) <= served_at + OUTCOME_HORIZON]
-            if not feedback:
-                missing_feedback = True
-                continue
-            if any(not isinstance(event.get("engaged"), bool) for event in feedback):
-                invalid_provenance = True
-                break
-            labels[int(impression["id"])] = int(any(bool(event.get("engaged")) for event in feedback))
+            if label_source == "observed_engagement":
+                linked = outcome_by_impression.get(int(impression["id"]), [])
+                if any(event.get("source") != "observed" for event in linked):
+                    invalid_provenance = True
+                    break
+                if any(int(event.get("user_id", slate["user_id"])) != int(slate["user_id"])
+                       or int(event.get("post_id", impression["post_id"])) != int(impression["post_id"])
+                       for event in linked):
+                    invalid_provenance = True
+                    break
+                feedback = [event for event in linked
+                            if served_at <= _dt(event["created_at"]) <= served_at + OUTCOME_HORIZON]
+                if not feedback:
+                    missing_feedback = True
+                    continue
+                if any(not isinstance(event.get("engaged"), bool) for event in feedback):
+                    invalid_provenance = True
+                    break
+                labels[int(impression["id"])] = int(any(bool(event.get("engaged")) for event in feedback))
+            else:
+                linked = preference_by_impression.get(int(impression["id"]), [])
+                if len(linked) != 1:
+                    missing_feedback = True
+                    continue
+                judgment = linked[0]
+                if (judgment.get("source") != PREFERENCE_SOURCE
+                        or int(judgment.get("user_id", slate["user_id"])) != int(slate["user_id"])
+                        or int(judgment.get("post_id", impression["post_id"])) != int(impression["post_id"])
+                        or str(judgment.get("slate_id", slate_id)) != slate_id
+                        or judgment.get("label") not in {"positive", "negative"}):
+                    invalid_provenance = True
+                    break
+                judged_at = _dt(judgment["created_at"])
+                if not served_at <= judged_at <= served_at + OUTCOME_HORIZON:
+                    invalid_provenance = True
+                    break
+                labels[int(impression["id"])] = int(judgment["label"] == "positive")
         if invalid_provenance:
             excluded["non_observed_outcome_provenance"] += 1
             continue
@@ -261,21 +290,28 @@ def evaluate_records(
             "slate_id": slate_id, "user_id": str(slate["user_id"]), "served_at": served_at,
             "policy_version": str(slate.get("policy_version") or "unknown"),
             "training_source": str(context.get("ranker_training_source") or "legacy_unknown"),
-            "candidates": [{"post_id": int(row["post_id"]), "engaged": labels[int(row["id"])]}
+            "candidates": [{"post_id": int(row["post_id"]), "positive": labels[int(row["id"])]}
                            for row in shown],
             "ranker": scores, "created_at": post_created,
         })
 
     train, test, split = _time_split(eligible, test_fraction)
+    preference_mode = label_source == "explicit_preference"
+    baseline_policy = "prior_positive_preference" if preference_mode else "popularity"
     result: dict[str, Any] = {
-        "evaluation": "recorded learned-binary score on mature logged displayed items",
-        "outcome": "explicit observed Interaction.engaged event for every displayed candidate within seven days; missing feedback is unknown and excludes the whole slate",
-        "scope_limit": "Metrics are conditional on complete labels for items the existing serving stack displayed; they do not evaluate unshown candidates, retrieval, the final MMR order, a new policy, or causal lift/IPS.",
+        "evaluation": "recorded learned-binary scores on mature displayed slates",
+        "label_source": label_source,
+        "outcome": ("explicit human-stated positive/negative preference for every displayed item; this is subjective preference input, not click/engagement or ground truth"
+                    if preference_mode else
+                    "explicit observed Interaction.engaged event for every displayed candidate within seven days; missing feedback is unknown and excludes the whole slate"),
+        "scope_limit": ("Preference alignment is descriptive and conditional on the displayed items; judgments are not model ground truth and do not establish user consensus, retrieval quality, a replacement policy, or causal lift/IPS."
+                        if preference_mode else
+                        "Metrics are conditional on complete labels for items the existing serving stack displayed; they do not evaluate unshown candidates, retrieval, the final MMR order, a new policy, or causal lift/IPS."),
         "as_of": cutoff.isoformat(), "seed": int(seed), "user_cluster_bootstrap_replicates": int(bootstrap_reps),
         "cohort_counts": {"eligible_mature_slates": len(eligible),
                            "eligible_displayed_items": sum(len(row["candidates"]) for row in eligible),
                            "users": len({row["user_id"] for row in eligible}),
-                           "engaged_items": sum(c["engaged"] for row in eligible for c in row["candidates"]),
+                           "positive_labeled_items": sum(c["positive"] for row in eligible for c in row["candidates"]),
                            "ranker_training_sources": dict(Counter(row["training_source"] for row in eligible)),
                            "policy_versions": dict(Counter(row["policy_version"] for row in eligible)),
                            "excluded_slates": dict(excluded)},
@@ -295,19 +331,19 @@ def evaluate_records(
 
     # Popularity is fit on the earlier, fully matured interval only.
     exposure_count: Counter[int] = Counter()
-    engaged_count: Counter[int] = Counter()
-    prior_rate = sum(c["engaged"] for row in baseline_train for c in row["candidates"]) / max(
+    positive_count: Counter[int] = Counter()
+    prior_rate = sum(c["positive"] for row in baseline_train for c in row["candidates"]) / max(
         1, sum(len(row["candidates"]) for row in baseline_train))
     last_seen: dict[int, datetime] = {}
     for row in baseline_train:
         for candidate in row["candidates"]:
             item_id = candidate["post_id"]
             exposure_count[item_id] += 1
-            engaged_count[item_id] += candidate["engaged"]
+            positive_count[item_id] += candidate["positive"]
             last_seen[item_id] = row["served_at"]
     for row in test:
-        row["popularity"] = {
-            c["post_id"]: (engaged_count[c["post_id"]] + 2.0 * prior_rate) /
+        row[baseline_policy] = {
+            c["post_id"]: (positive_count[c["post_id"]] + 2.0 * prior_rate) /
                            (exposure_count[c["post_id"]] + 2.0) for c in row["candidates"]}
         row["recency"] = {}
         for candidate in row["candidates"]:
@@ -319,7 +355,7 @@ def evaluate_records(
                 prior = last_seen.get(item_id)
                 row["recency"][item_id] = (1.0e300 if prior is None else
                     -((row["served_at"] - prior).total_seconds()))
-    for policy in ("ranker", "popularity", "recency"):
+    for policy in ("ranker", baseline_policy, "recency"):
         result["policies"][policy] = {}
         for k in sorted(set(ks)):
             metric = _metric_rows(test, policy, k, seed)
@@ -332,16 +368,19 @@ def evaluate_records(
     return result
 
 
-def _records_from_sqlite(path: Path):
+def _records_from_sqlite(path: Path, label_source: str):
     from sqlalchemy import create_engine, inspect
     from sqlalchemy.orm import Session
-    from backend.db.database import FeedImpression, FeedSlate, Interaction, Post
+    from backend.db.database import (FeedImpression, FeedSlate, Interaction, Post,
+                                     PreferenceJudgment)
 
     engine = create_engine(f"sqlite:///{path.as_posix()}")
     try:
-        if "feed_slates" not in inspect(engine).get_table_names():
+        tables = set(inspect(engine).get_table_names())
+        if "feed_slates" not in tables:
             # Old local DBs are valid inputs but contain no reconstructable slate history.
-            return [], [], [], []
+            return {"slates": [], "impressions": [], "interactions": [],
+                    "preference_judgments": [], "posts": []}
         with Session(engine) as db:
             slates = [{"id": row.id, "user_id": row.user_id, "served_at": row.served_at,
                        "policy_version": row.policy_version,
@@ -355,20 +394,79 @@ def _records_from_sqlite(path: Path):
                             "score_engage": row.score_engage}
                            for row in db.query(FeedImpression).filter(FeedImpression.slate_id.isnot(None))]
             impression_ids = [row["id"] for row in impressions]
-            interactions = [{"impression_id": row.impression_id, "source": row.source,
-                             "engaged": row.engaged, "created_at": row.created_at}
-                            for row in db.query(Interaction).filter(Interaction.impression_id.in_(impression_ids))] if impression_ids else []
+            if label_source == "observed_engagement" and impression_ids:
+                interactions = [{"impression_id": row.impression_id, "user_id": row.user_id,
+                                 "post_id": row.post_id, "source": row.source,
+                                 "engaged": row.engaged, "created_at": row.created_at}
+                                for row in db.query(Interaction).filter(
+                                    Interaction.impression_id.in_(impression_ids))]
+            else:
+                interactions = []
+            if label_source == "explicit_preference" and "preference_judgments" in tables and impression_ids:
+                preference_judgments = [{
+                    "impression_id": row.impression_id, "user_id": row.user_id,
+                    "post_id": row.post_id, "slate_id": row.slate_id,
+                    "label": row.label, "source": row.source, "created_at": row.created_at,
+                } for row in db.query(PreferenceJudgment).filter(
+                    PreferenceJudgment.impression_id.in_(impression_ids))]
+            else:
+                preference_judgments = []
             post_ids = sorted({row["post_id"] for row in impressions})
             posts = [{"id": row.id, "created_at": row.created_at}
                      for row in db.query(Post).filter(Post.id.in_(post_ids))] if post_ids else []
-        return slates, impressions, interactions, posts
+        return {"slates": slates, "impressions": impressions,
+                "interactions": interactions,
+                "preference_judgments": preference_judgments, "posts": posts}
     finally:
         engine.dispose()
+
+
+def _export_payload(records: dict[str, Any], label_source: str) -> dict[str, Any]:
+    if label_source not in LABEL_SOURCES:
+        raise ValueError(f"label_source must be one of {LABEL_SOURCES}")
+    return {
+        "format": LOCAL_EXPORT_FORMAT,
+        "dataset_kind": "local_user_data_export",
+        "label_source": label_source,
+        "notice": ("Contains local user IDs, item IDs, scores, and explicit subjective preference judgments. Keep this export private and out of Git."
+                   if label_source == "explicit_preference" else
+                   "Contains local user IDs, item IDs, scores, and observed engagement outcomes. Keep this export private and out of Git."),
+        **records,
+    }
+
+
+def _write_local_export(path: Path, payload: dict[str, Any], data_root: Path | None = None) -> Path:
+    data_root = (data_root or (Path(__file__).resolve().parents[1] / "data")).resolve()
+    target = path.resolve()
+    if target == data_root or data_root not in target.parents:
+        raise ValueError(f"row-level exports must be written inside ignored local directory {data_root}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, default=lambda value: value.isoformat()
+                                 if hasattr(value, "isoformat") else str(value)) + "\n",
+                      encoding="utf-8")
+    return target
+
+
+def _load_local_export(path: Path) -> dict[str, Any]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("format") != LOCAL_EXPORT_FORMAT:
+        raise ValueError(f"expected local export format {LOCAL_EXPORT_FORMAT}")
+    if payload.get("label_source") not in LABEL_SOURCES:
+        raise ValueError("export has an unsupported label_source")
+    for key in ("slates", "impressions", "interactions", "preference_judgments", "posts"):
+        if not isinstance(payload.get(key), list):
+            raise ValueError(f"export field {key!r} must be a list")
+    return payload
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("backend/data/feedrank.db"))
+    parser.add_argument("--dataset", type=Path,
+                        help="consume a previously exported local row-level JSON dataset")
+    parser.add_argument("--export-data", type=Path,
+                        help="write row-level input inside ignored data/ and evaluate that export")
+    parser.add_argument("--label-source", choices=LABEL_SOURCES, default="observed_engagement")
     parser.add_argument("--as-of", required=True, help="UTC cutoff, ISO-8601; labels mature at this time")
     parser.add_argument("--test-fraction", type=float, default=0.25)
     parser.add_argument("--ks", default="5,10")
@@ -376,11 +474,26 @@ def main(argv=None):
     parser.add_argument("--bootstrap-reps", type=int, default=200)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
-    if not args.db.is_file():
+    if args.dataset and args.export_data:
+        parser.error("--dataset and --export-data cannot be combined")
+    if args.dataset and args.label_source != "observed_engagement":
+        parser.error("label_source is read from --dataset when supplied; omit --label-source")
+    if not args.dataset and not args.db.is_file():
         parser.error(f"SQLite database does not exist: {args.db}")
     try:
         ks = tuple(int(value.strip()) for value in args.ks.split(",") if value.strip())
-        result = evaluate_records(*_records_from_sqlite(args.db), as_of=args.as_of,
+        if args.dataset:
+            export = _load_local_export(args.dataset)
+        else:
+            export = _export_payload(_records_from_sqlite(args.db, args.label_source), args.label_source)
+            if args.export_data:
+                _write_local_export(args.export_data, export)
+                # Consume the on-disk representation in this run too, exercising the same path.
+                export = _load_local_export(args.export_data)
+        result = evaluate_records(export["slates"], export["impressions"],
+                                  export["interactions"], export["posts"],
+                                  preference_judgments=export["preference_judgments"],
+                                  label_source=export["label_source"], as_of=args.as_of,
                                   test_fraction=args.test_fraction, ks=ks,
                                   seed=args.seed, bootstrap_reps=args.bootstrap_reps)
     except (ValueError, OSError) as exc:

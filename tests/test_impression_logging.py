@@ -138,6 +138,9 @@ def test_legacy_rows_migrate_to_unknown_links_without_fabricated_slates():
             "SELECT slate_id FROM feed_impressions WHERE id = 1"
         )).scalar_one() is None
         assert connection.execute(text("SELECT COUNT(*) FROM feed_slates")).scalar_one() == 0
+        assert connection.execute(text(
+            "SELECT COUNT(*) FROM preference_judgments"
+        )).scalar_one() == 0
     engine.dispose()
 
 

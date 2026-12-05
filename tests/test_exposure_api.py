@@ -132,6 +132,8 @@ def test_local_app_serves_feedback_enabled_source_over_stale_ignored_build():
     assert "function PostCard({item, rank, userId, hour" in response.text
     assert 'event_type:"like"' in response.text
     assert "impression_id:item.impression_id" in response.text
+    assert 'API+"/api/preference-judgments"' in response.text
+    assert "label,event_id:judgmentEventIdRef.current" in response.text
 
 
 def test_feed_response_to_ui_like_payload_to_stored_interaction(

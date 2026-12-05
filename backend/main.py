@@ -11,10 +11,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from datetime import datetime
+from typing import Literal
 import numpy as np, pandas as pd
 
 from db.database import (get_db, init_db, SessionLocal,
-                         User, Post, Interaction, SleepProfile, FeedImpression, FeedSlate)
+                         User, Post, Interaction, SleepProfile, FeedImpression, FeedSlate,
+                         PreferenceJudgment)
 from db.exposure import (FEATURE_SCHEMA_VERSION, resolve_impression_link,
                          StaleImpressionError, validate_slate_snapshot)
 from sqlalchemy.orm import Session
@@ -102,6 +104,13 @@ class InteractionIn(BaseModel):
     watch_time:float=5.0; engaged:bool=False; hidden:bool=False
     impression_id:int|None=None
     event_id:str|None=None
+
+class PreferenceJudgmentIn(BaseModel):
+    user_id:int
+    post_id:int
+    impression_id:int
+    label:Literal["positive", "negative"]
+    event_id:str
 
 class SimulateIn(BaseModel):
     n_interactions:int=10_000
@@ -511,6 +520,66 @@ def log_interaction(body:InteractionIn,db:Session=Depends(get_db)):
     get_ab_framework().record_interaction(body.user_id,body.engaged,body.watch_time,variant=variant)
     get_sprt().record(variant,body.engaged)
     return {"ok":True}
+
+@app.post("/api/preference-judgments")
+def record_preference_judgment(body:PreferenceJudgmentIn,db:Session=Depends(get_db)):
+    """Store a stated preference separately from clicks and engagement events."""
+    try:
+        event_id = str(uuid.UUID(body.event_id))
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(422, "event_id must be a UUID") from exc
+
+    def same_payload(row):
+        return (row.user_id == body.user_id and row.post_id == body.post_id
+                and row.impression_id == body.impression_id and row.label == body.label)
+
+    prior = db.query(PreferenceJudgment).filter(
+        PreferenceJudgment.event_id == event_id).first()
+    if prior is not None:
+        if same_payload(prior):
+            return {"ok":True,"duplicate":True,"source":prior.source}
+        raise HTTPException(409, "event_id was already used for a different preference judgment")
+
+    existing = db.query(PreferenceJudgment).filter(
+        PreferenceJudgment.impression_id == body.impression_id).first()
+    if existing is not None:
+        if same_payload(existing):
+            return {"ok":True,"duplicate":True,"source":existing.source}
+        raise HTTPException(409, "this impression already has a preference judgment")
+
+    event_at = datetime.utcnow()
+    try:
+        impression = resolve_impression_link(
+            db, body.user_id, body.post_id, body.impression_id, event_at)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except StaleImpressionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not impression.slate_id:
+        raise HTTPException(409, "preference judgments require an impression linked to a recorded slate")
+    slate = db.query(FeedSlate).filter(FeedSlate.id == impression.slate_id).first()
+    if slate is None or slate.user_id != body.user_id:
+        raise HTTPException(409, "impression is not linked to a valid slate for this user")
+
+    judgment = PreferenceJudgment(
+        user_id=body.user_id, post_id=body.post_id,
+        impression_id=impression.id, slate_id=slate.id,
+        label=body.label, source="explicit_user_preference",
+        event_id=event_id, created_at=event_at,
+    )
+    db.add(judgment)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        duplicate = db.query(PreferenceJudgment).filter(
+            PreferenceJudgment.impression_id == body.impression_id).first()
+        if duplicate is not None and same_payload(duplicate):
+            return {"ok":True,"duplicate":True,"source":duplicate.source}
+        raise HTTPException(409, "preference judgment conflicts with an existing event") from exc
+    return {"ok":True,"source":judgment.source,"label":judgment.label}
 
 @app.post("/api/simulate")
 def simulate(body:SimulateIn,bg:BackgroundTasks,db:Session=Depends(get_db)):

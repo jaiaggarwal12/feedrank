@@ -77,6 +77,9 @@
   .btn-primary:hover{background:#6a58e0}
   .btn-primary:disabled{background:#3a3a50;color:#666;cursor:not-allowed}
   .btn-success{background:var(--accent2);color:#fff}
+  .btn-preference{padding:.3rem .55rem;border:1px solid var(--border);background:rgba(255,255,255,.06);color:#ddd;font-size:.72rem}
+  .btn-preference.selected-positive{background:rgba(29,185,122,.18);color:#5edba0}
+  .btn-preference.selected-negative{background:rgba(239,68,68,.15);color:#fca5a5}
   .progress-bar{height:6px;background:#2a2a3a;border-radius:3px;overflow:hidden;margin:.75rem 0}
   .progress-fill{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width 1s}
   .tag{display:inline-block;font-size:.72rem;padding:2px 8px;border-radius:20px;background:rgba(255,255,255,.07);color:var(--text2);margin:.15rem}
@@ -172,6 +175,11 @@ function PostCard({item, rank, userId, hour, showExplain=true}){
   const [likeError,setLikeError]=useState("");
   const eventIdRef=useRef(null);
   if(!eventIdRef.current) eventIdRef.current=newEventId();
+  const [judgment,setJudgment]=useState("");
+  const [sendingJudgment,setSendingJudgment]=useState(false);
+  const [judgmentError,setJudgmentError]=useState("");
+  const judgmentEventIdRef=useRef(null);
+  if(!judgmentEventIdRef.current) judgmentEventIdRef.current=newEventId();
   const meta = CAT_META[item.category] || {emoji:"📄",color:"#888",bg:"rgba(0,0,0,.1)"};
   const sendLike=async()=>{
     if(!item.impression_id || userId==null || sendingLike || liked) return;
@@ -188,6 +196,21 @@ function PostCard({item, rank, userId, hour, showExplain=true}){
       setLiked(true);
     }catch(error){setLikeError(error.message||"Could not record this like.");}
     finally{setSendingLike(false);}
+  };
+  const sendPreference=async(label)=>{
+    if(!item.impression_id || userId==null || sendingJudgment || judgment) return;
+    setSendingJudgment(true); setJudgmentError("");
+    try{
+      const response=await fetch(API+"/api/preference-judgments",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({user_id:userId,post_id:item.id,impression_id:item.impression_id,
+          label,event_id:judgmentEventIdRef.current})
+      });
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok) throw new Error(result.detail||"Could not save this preference.");
+      setJudgment(label);
+    }catch(error){setJudgmentError(error.message||"Could not save this preference.");}
+    finally{setSendingJudgment(false);}
   };
   return <div className="post-card">
     <div className="post-img" style={{background:meta.bg}}>
@@ -211,6 +234,19 @@ function PostCard({item, rank, userId, hour, showExplain=true}){
         </button>
         {likeError && <span role="status" style={{fontSize:".72rem",color:"#f87171"}}>{likeError}</span>}
       </div>
+      <div style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:6,marginTop:9}}>
+        <span style={{fontSize:".68rem",color:"var(--text2)"}}>Your stated preference (not a click):</span>
+        <button className={`btn btn-preference ${judgment==="positive"?"selected-positive":""}`}
+          onClick={()=>sendPreference("positive")}
+          disabled={!item.impression_id || userId==null || sendingJudgment || !!judgment}
+          title="Record this as a positive human preference judgment">{sendingJudgment?"Saving…":judgment==="positive"?"Preferred":"Prefer"}</button>
+        <button className={`btn btn-preference ${judgment==="negative"?"selected-negative":""}`}
+          onClick={()=>sendPreference("negative")}
+          disabled={!item.impression_id || userId==null || sendingJudgment || !!judgment}
+          title="Record this as a negative human preference judgment">{sendingJudgment?"Saving…":judgment==="negative"?"Avoided":"Avoid"}</button>
+        {judgmentError && <span role="status" style={{fontSize:".72rem",color:"#f87171"}}>{judgmentError}</span>}
+      </div>
+      <div style={{fontSize:".64rem",color:"#777",marginTop:3}}>Explicit preference labels are stored separately from like/engagement events.</div>
       {showExplain && <>
         <div onClick={()=>setOpen(!open)} style={{cursor:"pointer",fontSize:".72rem",color:"#7c6af7",marginTop:6}}>
           {open?"▲ Hide":"▼ Why ranked here?"}

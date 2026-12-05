@@ -1,0 +1,10 @@
+{
+  "fixture_notice": "Synthetic request-shape fixture only; this is not a human preference label.",
+  "payload": {
+    "user_id": 1,
+    "post_id": 11,
+    "impression_id": 1,
+    "label": "positive",
+    "event_id": "0d83c0ac-79fa-4e5d-98f2-58899ad7cdea"
+  }
+}

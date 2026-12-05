@@ -183,9 +183,22 @@ $asOf = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 python -m ml.logged_slate_evaluation --db backend/data/feedrank.db --as-of $asOf --test-fraction 0.25 --ks 5,10 --seed 42 --bootstrap-reps 500 --output data/learned-binary-eval.json
 ```
 
-Only new exact slates with `ranker_scoring_mode="learned_binary"`, the current feature-schema version, and a finite stored binary score qualify. The report includes ranker training-source and policy-version counts. A slate is eligible only after seven days **and** when every displayed item has an explicit `source="observed"` `Interaction.engaged` event within that window. A missing event stays unknown and excludes the whole slate; generated/seed interactions cannot create labels. The current Like-only UI does not record a complete outcome for every shown card, so this evaluator is expected to report too few eligible rows until you supply a complete observed outcome log (including explicit `engaged=false` events, not inferred non-clicks) with enough distinct timestamps for both train and test. The database and JSON report are ignored by Git.
+Only new exact slates with `ranker_scoring_mode="learned_binary"`, the current feature-schema version, and a finite stored binary score qualify. The report includes ranker training-source and policy-version counts. A slate is eligible only after seven days **and** when every displayed item has an explicit `source="observed"` `Interaction.engaged` event within that window. A missing event stays unknown and excludes the whole slate; generated/seed interactions cannot create labels. The Like action does not record a complete observed-engagement outcome for every card, so observed-engagement mode still needs a separate complete log (including explicit `engaged=false` events, not inferred non-clicks). The separate preference mode can use the new per-card Prefer/Avoid controls without relabeling them as engagement. Both need enough distinct timestamps for train and test. The database, row-level export, and JSON report are ignored by Git.
 
 These are descriptive ranking metrics conditioned on the items the current retrieval/ranking/reranking stack chose to display. The evaluator does not score unshown retrieved candidates, reproduce final MMR order, estimate a replacement policy, measure calibration, or support causal lift/IPS; propensity remains null. No complete, feature-compatible real cohort is present in the current local database. The existing tiny synthetic slate fixture checks mechanics only.
+
+### Explicit per-card preference judgments
+
+Feed cards also offer **Prefer** and **Avoid** controls. Each sends `user_id`, `post_id`, the card's `impression_id`, an immutable `positive`/`negative` label, and a UUID to `POST /api/preference-judgments`. The API records the answer in `preference_judgments`, with source `explicit_user_preference`; it does not create an `Interaction`, update the EMA, or update A/B statistics. Duplicate retries are idempotent, conflicting second answers return HTTP 409, and unknown, wrong-owner, stale, or legacy impressions without a slate are rejected. Each displayed card needs an explicit answer; doing nothing is unknown, not a negative label. These are user-stated preferences, not clicks, organic engagement, or ground-truth relevance labels. The checked-in request fixture is synthetic and tests only the request contract.
+
+To export only preference-labeled slates to a row-level JSON file in the ignored local `data/` directory and evaluate the same on-disk export:
+
+```powershell
+$asOf = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+python -m ml.logged_slate_evaluation --db backend/data/feedrank.db --label-source explicit_preference --as-of $asOf --test-fraction 0.25 --ks 5,10 --seed 42 --bootstrap-reps 500 --export-data data/preference-slate-export.json --output data/preference-evaluation.json
+```
+
+To rerun later from the local export, use `--dataset data/preference-slate-export.json --as-of $asOf`. The export contains user/item IDs, score snapshots, and subjective labels; keep it private and out of Git. The resulting metrics describe alignment of the recorded engagement score ordering with those explicit judgments on the already displayed cards. They are not model training results, preference ground truth, population-wide consensus, retrieval quality, or causal lift. `ranker_training_sources` remains in the report so a synthetic-trained model is visible.
 
 ### Public logged-slate data decision
 
@@ -220,6 +233,7 @@ The smoke suite covers EMA personalization, neural retrieval, multi-task trainin
 | `GET /api/posts` | Post catalog |
 | `GET /api/feed/{user_id}` | Personalized feed, trace, health, and optional replay |
 | `POST /api/interactions` | Log an observed interaction and update online state |
+| `POST /api/preference-judgments` | Record a separate explicit per-card positive/negative preference judgment |
 | `POST /api/simulate` | Explicitly generate synthetic interactions and retrain in background |
 | `POST /api/model/train?data_source=observed` | Train on observed demo interactions; default is the synthetic cohort |
 | `GET /api/insights/{user_id}` | Circadian profile and engagement-by-hour view |
